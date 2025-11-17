@@ -37,6 +37,10 @@ requirements.txt         # Dependencies (cryptography, PyMySQL, rich, …)
 
 > **Note:** Add a local `.env` (see template below) plus the generated `certs/*.pem` and never commit those secrets.
 
+### Repository link
+
+- GitHub fork used for this assignment: `https://github.com/HaiderRizwan/securechat-skeleton`
+
 ### `.env` template (create manually)
 
 ```
