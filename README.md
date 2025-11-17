@@ -1,111 +1,148 @@
 
 # SecureChat – Assignment #2 (CS-3002 Information Security, Fall 2025)
 
-This repository is the **official code skeleton** for your Assignment #2.  
-You will build a **console-based, PKI-enabled Secure Chat System** in **Python**, demonstrating how cryptographic primitives combine to achieve:
+Fully implemented console Secure Chat system that satisfies the assignment’s CIANR requirements entirely at the application layer. TLS/SSL is never used; every primitive (PKI, DH, AES, RSA, SHA-256) is orchestrated manually according to the protocol in the specification.
 
-**Confidentiality, Integrity, Authenticity, and Non-Repudiation (CIANR)**.
+## ✨ Feature Highlights
 
+- **PKI toolchain** (`scripts/gen_ca.py`, `scripts/gen_cert.py`) to build a self-signed root CA and issue leaf certificates for the server and client.
+- **Mutual certificate validation** before any sensitive data is exchanged (signature chain, validity window, hostname/CN).
+- **Two-stage DH key agreement**:
+  - Stage 1 derives a temporary AES-128 key that protects registration/login messages.
+  - Stage 2 (post-auth) derives the chat session key.
+- **MySQL-backed credential store** with per-user 16-byte salts and `hex(sha256(salt||password))`.
+- **Encrypted + signed chat plane**: AES-128 (ECB+PKCS#7) for confidentiality, RSA PKCS#1 v1.5 + SHA-256 signatures over `seqno||ts||ct`, strict replay protection, and automatic server echo replies.
+- **Non-repudiation artifacts**: append-only transcripts plus signed session receipts (`protocol.Receipt`) from both peers.
 
-## 🧩 Overview
+## 🗂️ Repository Map
 
-You are provided only with the **project skeleton and file hierarchy**.  
-Each file contains docstrings and `TODO` markers describing what to implement.
-
-Your task is to:
-- Implement the **application-layer protocol**.
-- Integrate cryptographic primitives correctly to satisfy the assignment spec.
-- Produce evidence of security properties via Wireshark, replay/tamper tests, and signed session receipts.
-
-## 🏗️ Folder Structure
 ```
-securechat-skeleton/
-├─ app/
-│  ├─ client.py              # Client workflow (plain TCP, no TLS)
-│  ├─ server.py              # Server workflow (plain TCP, no TLS)
-│  ├─ crypto/
-│  │  ├─ aes.py              # AES-128(ECB)+PKCS#7 (use cryptography lib)
-│  │  ├─ dh.py               # Classic DH helpers + key derivation
-│  │  ├─ pki.py              # X.509 validation (CA signature, validity, CN)
-│  │  └─ sign.py             # RSA SHA-256 sign/verify (PKCS#1 v1.5)
-│  ├─ common/
-│  │  ├─ protocol.py         # Pydantic message models (hello/login/msg/receipt)
-│  │  └─ utils.py            # Helpers (base64, now_ms, sha256_hex)
-│  └─ storage/
-│     ├─ db.py               # MySQL user store (salted SHA-256 passwords)
-│     └─ transcript.py       # Append-only transcript + transcript hash
-├─ scripts/
-│  ├─ gen_ca.py              # Create Root CA (RSA + self-signed X.509)
-│  └─ gen_cert.py            # Issue client/server certs signed by Root CA
-├─ tests/manual/NOTES.md     # Manual testing + Wireshark evidence checklist
-├─ certs/.keep               # Local certs/keys (gitignored)
-├─ transcripts/.keep         # Session logs (gitignored)
-├─ .env.example              # Sample configuration (no secrets)
-├─ .gitignore                # Ignore secrets, binaries, logs, and certs
-├─ requirements.txt          # Minimal dependencies
-└─ .github/workflows/ci.yml  # Compile-only sanity check (no execution)
+app/
+  client.py             # Interactive console client
+  server.py             # Multi-threaded server
+  common/
+    protocol.py         # Pydantic message models
+    utils.py            # Base64/time/hash helpers
+  crypto/
+    aes.py / dh.py / pki.py / sign.py
+  storage/
+    db.py               # MySQL persistence
+    transcript.py       # Transcript + hash helpers
+scripts/
+  gen_ca.py             # Root CA generator
+  gen_cert.py           # Leaf certificate issuance
+tests/manual/NOTES.md    # Manual Wireshark/test checklist
+requirements.txt         # Dependencies (cryptography, PyMySQL, rich, …)
 ```
 
-## ⚙️ Setup Instructions
+> **Note:** Add a local `.env` (see template below) plus the generated `certs/*.pem` and never commit those secrets.
 
-1. **Fork this repository** to your own GitHub account(using official nu email).  
-   All development and commits must be performed in your fork.
+### `.env` template (create manually)
 
-2. **Set up environment**:
+```
+SERVER_HOST=127.0.0.1
+SERVER_PORT=5000
+
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_USER=scuser
+DB_PASSWORD=scpass
+DB_NAME=securechat
+
+CA_CERT_PATH=certs/ca.cert.pem
+SERVER_CERT_PATH=certs/server.cert.pem
+SERVER_KEY_PATH=certs/server.key.pem
+CLIENT_CERT_PATH=certs/client.cert.pem
+CLIENT_KEY_PATH=certs/client.key.pem
+
+EXPECTED_SERVER_CN=server.local
+EXPECTED_CLIENT_CN=client.local
+TRANSCRIPTS_DIR=transcripts
+```
+
+## 🚀 Quick Start
+
+1. **Install dependencies**
    ```bash
-   python3 -m venv .venv && source .venv/bin/activate
+   python -m venv .venv
+   source .venv/bin/activate  # On Windows: .venv\Scripts\activate
    pip install -r requirements.txt
-   cp .env.example .env
    ```
 
-3. **Initialize MySQL** (recommended via Docker):
+2. **Provision MySQL (Docker example)**
    ```bash
-   docker run -d --name securechat-db        -e MYSQL_ROOT_PASSWORD=rootpass        -e MYSQL_DATABASE=securechat        -e MYSQL_USER=scuser        -e MYSQL_PASSWORD=scpass        -p 3306:3306 mysql:8
-   ```
-
-4. **Create tables**:
-   ```bash
+   docker run -d --name securechat-db \
+     -e MYSQL_ROOT_PASSWORD=rootpass \
+     -e MYSQL_DATABASE=securechat \
+     -e MYSQL_USER=scuser \
+     -e MYSQL_PASSWORD=scpass \
+     -p 3306:3306 mysql:8
    python -m app.storage.db --init
    ```
 
-5. **Generate certificates** (after implementing the scripts):
+3. **Generate PKI assets**
    ```bash
    python scripts/gen_ca.py --name "FAST-NU Root CA"
    python scripts/gen_cert.py --cn server.local --out certs/server
    python scripts/gen_cert.py --cn client.local --out certs/client
    ```
 
-6. **Run components** (after implementation):
+4. **Start the server**
    ```bash
    python -m app.server
-   # in another terminal:
-   python -m app.client
    ```
 
-## 🚫 Important Rules
+5. **Register a user (one-time)**
+   ```bash
+   python -m app.client --register --email alice@example.com --username alice
+   # password prompt appears securely (getpass)
+   ```
 
-- **Do not use TLS/SSL or any secure-channel abstraction**  
-  (e.g., `ssl`, HTTPS, WSS, OpenSSL socket wrappers).  
-  All crypto operations must occur **explicitly** at the application layer.
+6. **Login + chat**
+   ```bash
+   python -m app.client --email alice@example.com --username alice
+   # type messages, /quit to exit
+   ```
 
-- You are **not required** to implement AES, RSA, or DH math, Use any of the available libraries.
-- Do **not commit secrets** (certs, private keys, salts, `.env` values).
-- Your commits must reflect progressive development — at least **10 meaningful commits**.
+Server automatically replies with signed echo messages so each direction exercises the integrity and non-repudiation machinery. Both peers emit receipts once a session terminates; transcript logs are placed under `transcripts/`.
 
-## 🧾 Deliverables
+## 🔐 Protocol Walkthrough
 
-When submitting on Google Classroom (GCR):
+1. **Control Plane**
+   - JSON `hello` / `server_hello` exchange with PEM certificates + nonces.
+   - Certificates validated via CA chain + expiry + CN.
+   - First DH (client initiated) → AES-128 key securing register/login payloads (sent as base64(AES(JSON)) on the wire).
+   - Server stores salts/hashes in MySQL; logins require valid cert *and* password.
 
-1. A ZIP of your **GitHub fork** (repository).
-2. MySQL schema dump and a few sample records.
-3. Updated **README.md** explaining setup, usage, and test outputs.
-4. `RollNumber-FullName-Report-A02.docx`
-5. `RollNumber-FullName-TestReport-A02.docx`
+2. **Session Key Agreement**
+   - After successful login the server sends encrypted `session_start`.
+   - Client triggers a second DH exchange; the derived key protects all chat traffic.
 
-## 🧪 Test Evidence Checklist
+3. **Data Plane**
+   - Every message carries `{type,msg,seqno,ts,ct,sig}`.
+   - `ct` is AES-128(ECB+PKCS#7) ciphertext; `sig` is RSA over SHA-256 of `seqno||ts||ct`.
+   - Replay defense via monotonically increasing `seqno`.
 
-✔ Wireshark capture (encrypted payloads only)  
-✔ Invalid/self-signed cert rejected (`BAD_CERT`)  
-✔ Tamper test → signature verification fails (`SIG_FAIL`)  
-✔ Replay test → rejected by seqno (`REPLAY`)  
-✔ Non-repudiation → exported transcript + signed SessionReceipt verified offline  
+4. **Non-Repudiation**
+   - Each direction appends `seqno|ts|ct|sig|peer-fingerprint` to its transcript.
+   - `transcript.TranscriptHash` = SHA-256 over concatenated lines.
+   - Receipts (`protocol.Receipt`) sign the hash and range of observed sequence numbers.
+
+## 🧪 Testing Checklist
+
+- **Wireshark**: capture TCP session → only ciphertext visible; share filters.
+- **Invalid cert**: swap in unsigned PEM → server/client raises `BAD_CERT`.
+- **Tamper**: flip a byte in `ct` or `sig` while replaying with `socat` → recipient logs `Signature invalid`.
+- **Replay**: resend a previous `msg` JSON → triggers `Replay detected`.
+- **Receipts**: verify offline with `openssl dgst -sha256` + `openssl rsautl -verify`.
+
+Document those artefacts in `tests/manual/NOTES.md`, attach PCAPs, and cite commands in the final report.
+
+## 📦 Submission Tips
+
+- Keep certs, private keys, and `.env` **out of git**; only provide generation scripts plus reproducible instructions.
+- Ensure ≥10 meaningful commits narrating CA creation, crypto helpers, DB layer, server, client, and testing.
+- Export a MySQL schema dump + sanitized sample records to accompany the GCR submission.  
+  - This repo includes `mysql_dump.sql` with the `users` table schema and a dummy user row, matching `app/storage/db.py`.
+
+Happy hacking! 🎯
